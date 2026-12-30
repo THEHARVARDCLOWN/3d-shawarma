@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D Shawarma Builder</title>
+<meta name="description" content="A scroll-driven 3D page that builds a chicken shawarma. Each scroll step adds one ingredient to a rotating flatbread, then the bread rolls up into a paper-wrapped roll. Drag sideways to spin it. A warm, dark food landing page made with three.js.">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,800&family=DM+Sans:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#160e0a;--ink:#f9edda;--mut:#cdb89c;--hot:#f4a53c;--red:#d9482b}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:400 17px/1.55 "DM Sans",system-ui,sans-serif}
+body{touch-action:pan-y;-webkit-user-select:none;user-select:none}
+h1,h2{font-family:"Bricolage Grotesque",system-ui,sans-serif;font-weight:800;line-height:1.02;margin:0 0 .3em;letter-spacing:-.02em;text-wrap:balance}
+p{margin:0;color:var(--mut)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#stage{position:fixed;inset:0;width:100%;height:100%;display:block;pointer-events:none;background:radial-gradient(ellipse at 64% 46%,#4a2a18 0%,#24140d 42%,#160e0a 75%)}
+main{position:relative;cursor:grab}
+section{height:100vh;height:100svh;box-sizing:border-box;display:flex;align-items:center;padding:0 7vw}
+.card{max-width:340px;text-shadow:0 2px 14px rgba(0,0,0,.7)}
+h1{font-size:clamp(2.5rem,5.4vw,4.4rem)}
+h2{font-size:clamp(2.1rem,4.2vw,3.3rem)}
+.step{display:block;color:var(--hot);font-weight:500;font-size:.95rem;margin-bottom:8px}
+.cue{margin-top:22px;color:var(--hot);font-weight:500}
+button.again{margin-top:22px;font:500 1rem "DM Sans",system-ui,sans-serif;background:var(--red);color:#fff;border:0;border-radius:99px;padding:13px 26px;cursor:pointer}
+nav{position:fixed;right:14px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:4px;z-index:2}
+nav button{width:24px;height:24px;border:0;background:none;padding:0;cursor:pointer}
+nav button::after{content:"";display:block;margin:auto;width:8px;height:8px;border-radius:9px;background:#f9edda40;transition:height .25s,background .25s}
+nav button[aria-current="true"]::after{height:22px;background:var(--hot)}
+button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+#msg{position:fixed;left:0;right:0;top:16px;text-align:center;color:var(--mut);font-size:.9rem;pointer-events:none}
+@media (max-width:760px){
+ section{align-items:flex-end;justify-content:center;text-align:center;padding:0 30px calc(env(safe-area-inset-bottom) + 36px)}
+ p{font-size:.95rem}
+ nav{right:4px}
+}
+</style>
+<canvas id="stage" aria-label="3D model of a shawarma being assembled"></canvas>
+<div id="msg">Warming the bread…</div>
+<main>
+  <section><div class="card"><h1>Scroll to build your shawarma</h1><p>One layer at a time. Drag sideways to spin it.</p><div class="cue">Scroll down ↓</div></div></section>
+  <section><div class="card"><span class="step">Layer 1 of 5</span><h2>Garlic sauce</h2><p>A thick zigzag of creamy garlic, straight onto warm bread.</p></div></section>
+  <section><div class="card"><span class="step">Layer 2 of 5</span><h2>Chicken</h2><p>Shaved off the spit, juicy inside and charred at the edges.</p></div></section>
+  <section><div class="card"><span class="step">Layer 3 of 5</span><h2>Crunchy veg</h2><p>Shredded cabbage, carrot and onion for the bite.</p></div></section>
+  <section><div class="card"><span class="step">Layer 4 of 5</span><h2>Pickles and tomato</h2><p>Sour and juicy, to cut through the garlic.</p></div></section>
+  <section><div class="card"><span class="step">Layer 5 of 5</span><h2>Fries</h2><p>Hot, golden and tucked right inside.</p></div></section>
+  <section><div class="card"><h2>Rolled and ready</h2><p>Wrapped tight, papered at the bottom, best eaten now.</p><button class="again" type="button">Build it again</button></div></section>
+</main>
+<nav aria-label="Steps"></nav>
+
+<script type="module">
+const msg = document.getElementById('msg');
+const sections = [...document.querySelectorAll('section')];
+const cards = sections.map(s => s.firstElementChild);
+const nav = document.querySelector('nav');
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const names = ['Start','Garlic sauce','Chicken','Crunchy veg','Pickles and tomato','Fries','Rolled'];
+const stepH = () => sections[1].offsetTop - sections[0].offsetTop;
+const goTo = i => scrollTo({top: i * stepH(), behavior: reduced ? 'auto' : 'smooth'});
+const dots = names.map((n, i) => {
+  const b = document.createElement('button');
+  b.type = 'button'; b.setAttribute('aria-label', n); b.onclick = () => goTo(i);
+  nav.appendChild(b); return b;
+});
+document.querySelector('.again').onclick = () => goTo(0);
+
+let THREE, renderer;
+const canvas = document.getElementById('stage');
+try {
+  THREE = await import('https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js');
+  renderer = new THREE.WebGLRenderer({canvas, antialias: true, alpha: true});
+} catch (e) {
+  msg.textContent = '3D could not start in this browser. Try another browser or turn on hardware acceleration.';
+  throw e;
+}
+
+/* ---------- helpers ---------- */
+let seed = 7;
+const rnd = () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const rr = (a, b) => a + rnd() * (b - a);
+const clamp = v => Math.min(1, Math.max(0, v));
+const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
+const lerp = (a, b, t) => a + (b - a) * t;
+
+const loader = new THREE.TextureLoader();
+const names_ = ['bread','chicken','fry','pickle','tomato','paper','wood','sauce'];
+const T = {};
+try {
+  await Promise.all(names_.flatMap(n => ['c', 'n'].map(async k => {
+    const t = await loader.loadAsync(`tex/${n}_${k}.jpg`);
+    if (k === 'c') t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8; t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    T[`${n}_${k}`] = t;
+  })));
+} catch (e) {
+  msg.textContent = 'The food textures did not load. Reload the page to try again.';
+  throw e;
+}
+const std = o => new THREE.MeshStandardMaterial({roughness: .65, ...o});
+const wet = o => new THREE.MeshPhysicalMaterial({roughness: .35, clearcoat: .6, clearcoatRoughness: .25, ...o});
+const skin = (n, k = 1) => ({map: T[n + '_c'], normalMap: T[n + '_n'], normalScale: new THREE.Vector2(k, k)});
+
+/* ---------- scene ---------- */
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.02;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, 1, .1, 100);
+
+/* a small photo studio: warm room with soft boxes, used for reflections and fill light */
+{
+  const studio = new THREE.Scene();
+  studio.add(new THREE.Mesh(new THREE.BoxGeometry(20, 20, 20), new THREE.MeshBasicMaterial({color: 0x2b1d15, side: THREE.BackSide})));
+  const box = (w, h, x, y, z, r, g, b) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({side: THREE.DoubleSide}));
+    m.material.color.setRGB(r, g, b); m.position.set(x, y, z); m.lookAt(0, 0, 0); studio.add(m);
+  };
+  box(8, 6, -4, 8, 3, 4.2, 3.8, 3.2);
+  box(3, 8, -9, 2, -1, 1.6, 1.6, 1.8);
+  box(3, 7, 8, 3, -5, 3.4, 1.7, .8);
+  box(9, 2, 0, 1, 9.5, .9, .8, .7);
+  const pm = new THREE.PMREMGenerator(renderer);
+  scene.environment = pm.fromScene(studio, .03).texture;
+  pm.dispose();
+}
+scene.add(new THREE.HemisphereLight(0xfff3e0, 0x4a3226, .35));
+const sun = new THREE.DirectionalLight(0xfff0d8, 2.5);
+sun.position.set(-4.5, 6.5, 3.5); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, {left: -4, right: 4, top: 4, bottom: -4, near: 1, far: 20});
+sun.shadow.bias = -.0003; sun.shadow.normalBias = .02;
+scene.add(sun);
+const rim = new THREE.DirectionalLight(0xff9a55, 1.2); rim.position.set(5, 3, -5); scene.add(rim);
+
+const root = new THREE.Group(), tilt = new THREE.Group(), food = new THREE.Group();
+scene.add(root); root.add(tilt); tilt.add(food);
+
+const boardSide = std({color: 0x4a2b17, roughness: .6});
+const plate = new THREE.Mesh(new THREE.CylinderGeometry(2.55, 2.5, .2, 96),
+  [boardSide, wet({...skin('wood', .5), color: 0x9a8a84, roughness: .6, clearcoat: .2, envMapIntensity: .6}), boardSide]);
+plate.position.y = -.16; plate.receiveShadow = plate.castShadow = true; root.add(plate);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), new THREE.ShadowMaterial({opacity: .4}));
+floor.rotation.x = -Math.PI / 2; floor.position.y = -2.15; floor.receiveShadow = true; scene.add(floor);
+
+/* ---------- rolling maths ---------- */
+const R = 2.1, HALF_LEN = 1.8, HALF_W = 2.0, RHO = HALF_W / (Math.PI * 1.12);
+/* bends the flat bread (x along the roll, h up, z across) into a tube as r goes 0 to 1 */
+function bend(x, h, z, r, out, inset = 0) {
+  if (r < .001) return out.set(x, h, z);
+  const rho = RHO / r, phi = z / rho, d = rho - h - inset;
+  return out.set(x, rho - d * Math.cos(phi), d * Math.sin(phi));
+}
+
+/* ---------- bread ---------- */
+const N = 96, bp = [], uv = [], idx = [], meta = [];
+for (const side of [1, -1]) {
+  const off = bp.length / 3;
+  for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
+    const u = i / N * 2 - 1, v = j / N * 2 - 1;
+    let x = R * u * Math.sqrt(1 - v * v / 2), z = R * v * Math.sqrt(1 - u * u / 2);
+    const a = Math.atan2(z, x), wob = 1 + .022 * Math.sin(3 * a + 1) + .014 * Math.sin(7 * a);
+    x *= wob; z *= wob;
+    const s = Math.sqrt(Math.max(0, 1 - Math.pow(Math.max(Math.abs(u), Math.abs(v)), 4)));
+    const puff = .012 * Math.sin(u * 11 + v * 5) * Math.sin(v * 13 - u * 4) * s;
+    const height = side > 0 ? .02 + .07 * s + puff : .02 - .04 * s;
+    meta.push({x, z, rx: u * HALF_LEN, rz: v * HALF_W, h: height, v});
+    bp.push(x, height, z); uv.push(.5 + x / (R * 2.1), .5 - z / (R * 2.1));
+  }
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const a = off + j * (N + 1) + i, b = a + 1, c = a + N + 1, d = c + 1;
+    if (side > 0) idx.push(a, c, b, b, c, d); else idx.push(a, b, c, b, d, c);
+  }
+}
+const breadGeo = new THREE.BufferGeometry();
+breadGeo.setAttribute('position', new THREE.Float32BufferAttribute(bp, 3));
+breadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+breadGeo.setIndex(idx); breadGeo.computeVertexNormals();
+const bread = new THREE.Mesh(breadGeo, std({...skin('bread', 1.1), side: THREE.DoubleSide, roughness: .68, envMapIntensity: .7}));
+bread.castShadow = bread.receiveShadow = true; bread.frustumCulled = false; food.add(bread);
+
+/* ---------- sauce: pours along a zigzag ---------- */
+const zig = [];
+for (let i = 0; i <= 14; i++) zig.push(new THREE.Vector3(-1.45 + i * 2.9 / 14, 0, i === 0 || i === 14 ? 0 : (i % 2 ? .36 : -.36)));
+const sauceCurve = new THREE.CatmullRomCurve3(zig);
+const sauceGeo = new THREE.TubeGeometry(sauceCurve, 280, .075, 10);
+const sauceBase = sauceGeo.attributes.position.array.slice();
+for (let i = 0; i <= 280; i++) {                      // lumpy, hand-poured thickness
+  const c = sauceCurve.getPointAt(i / 280), k = 1 + .26 * Math.sin(i * .21) + .14 * Math.sin(i * .57 + 2);
+  for (let j = 0; j <= 10; j++) {
+    const o = (i * 11 + j) * 3;
+    sauceBase[o] = c.x + (sauceBase[o] - c.x) * k;
+    sauceBase[o + 1] = .125 + sauceBase[o + 1] * k * .55;
+    sauceBase[o + 2] = c.z + (sauceBase[o + 2] - c.z) * k;
+  }
+}
+sauceGeo.attributes.position.array.set(sauceBase); sauceGeo.computeVertexNormals();
+T.sauce_c.repeat.set(9, 1); T.sauce_n.repeat.set(9, 1);
+const sauceMat = wet({...skin('sauce', .7), roughness: .3, envMapIntensity: .8});
+const sauce = new THREE.Mesh(sauceGeo, sauceMat);
+sauce.castShadow = sauce.receiveShadow = true; sauce.frustumCulled = false; food.add(sauce);
+const drop = new THREE.Mesh(new THREE.SphereGeometry(.1, 16, 10), sauceMat); food.add(drop);
+const stream = new THREE.Mesh(new THREE.CylinderGeometry(.035, .06, 1, 10), sauceMat); food.add(stream);
+
+/* ---------- solid ingredients ---------- */
+function wobble(geo, amt, curl = 0) {
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const n = k => Math.sin(x * 31 + y * 57 + z * 43 + k) * amt;
+    p.setXYZ(i, x + n(1), y + n(2) + curl * x * x, z + n(3) * 1.6);
+  }
+  geo.computeVertexNormals(); return geo;
+}
+/* a torn, curled slice of meat */
+function slice(k) {
+  const geo = new THREE.SphereGeometry(1, 28, 18), p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const ragged = 1 + .22 * Math.sin(x * 5 + k * 2 + z * 3) + .16 * Math.sin(z * 9 - x * 7 + k) + .08 * Math.sin(x * 17 + y * 11 + z * 13);
+    const X = x * .25 * ragged, Z = z * .13 * ragged;
+    const ripple = .022 * Math.sin(X * 26 + k * 3) + .012 * Math.sin(Z * 44 + X * 11);
+    p.setXYZ(i, X, Math.sign(y) * Math.pow(Math.abs(y), .6) * .034 + ripple + (k === 1 ? 1.1 : -.9) * X * X + 1.4 * Z * Z, Z);
+    // lay one photographed slice flat on top; each shape uses its own third of the picture
+    const clamp = t => Math.min(.98, Math.max(.02, t));
+    geo.attributes.uv.setXY(i, clamp(.5 + X / .66), (2 - k + clamp(.5 + Z / .38)) / 3);
+  }
+  geo.computeVertexNormals(); return geo;
+}
+
+const sets = [], Q = () => new THREE.Quaternion(), E = new THREE.Euler();
+const eq = (x, y, z) => Q().setFromEuler(E.set(x, y, z, 'YXZ'));
+function addSet(step, geo, mat, count, place, colors) {
+  const mesh = new THREE.InstancedMesh(geo, mat, count), items = [];
+  mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;
+  for (let i = 0; i < count; i++) {
+    const it = place(i, count);
+    it.delay = rnd(); it.s = rr(.86, 1.12);
+    const q = RHO * .76 * Math.sqrt(rnd()), a = rnd() * 6.283;
+    const px = it.x > .6 ? rr(1.6, 1.96) : it.x * .9 + .25;
+    it.packed = new THREE.Vector3(px, RHO + q * Math.cos(a), q * Math.sin(a));
+    it.pq = eq(rr(-3, 3), rr(-.25, .25), rr(-.25, .25));
+    items.push(it);
+    if (colors) mesh.setColorAt(i, new THREE.Color(colors[Math.floor(rnd() * colors.length)]));
+  }
+  food.add(mesh); sets.push({step, mesh, items});
+}
+/* spread pieces evenly along the strip so there are no bald patches */
+const along = (i, n, a = 1.45) => -a + (i + rnd()) * (2 * a / n);
+
+// 2: chicken
+for (let k = 0; k < 3; k++) {
+  addSet(2, slice(k), wet({...skin('chicken', 1), roughness: .42, clearcoat: .45}), 24, (i, n) =>
+    ({x: along(i, n, 1.4), h: rr(.16, .34), z: rr(-.38, .38), q: eq(rr(-.55, .55), rr(0, 6.28), rr(-.45, .45))}), ['#ffffff', '#fff1e2', '#f0d4b8']);
+}
+// 3: cabbage, carrot, onion
+for (let k = 0; k < 3; k++) {
+  const curve = new THREE.CatmullRomCurve3([0, 1, 2, 3].map(j => new THREE.Vector3(-.24 + j * .16, rr(-.03, .045), rr(-.1, .1))));
+  const geo = new THREE.TubeGeometry(curve, 18, .03, 6); geo.scale(1, .34, 1);
+  addSet(3, geo, wet({roughness: .45, clearcoat: .35, emissive: 0x2a3214, emissiveIntensity: .5}), 40, (i, n) =>
+    ({x: along(i, n), h: rr(.3, .45), z: rr(-.44, .44), q: eq(rr(-.4, .4), rr(0, 6.28), rr(-.3, .3))}), ['#dfe9b8', '#c3d98c', '#eeeed2', '#a9c466', '#f2efd8']);
+}
+addSet(3, wobble(new THREE.BoxGeometry(.34, .026, .032, 8, 1, 1), .004, .9), wet({color: 0xe8650c, ...{normalMap: T.fry_n}}), 46, (i, n) =>
+  ({x: along(i, n), h: rr(.34, .48), z: rr(-.4, .4), q: eq(rr(-.35, .35), rr(0, 6.28), rr(-.25, .25))}));
+const ring = new THREE.TorusGeometry(.14, .02, 8, 32, Math.PI * 1.25); ring.rotateX(Math.PI / 2); ring.scale(1, 1.5, 1);
+addSet(3, ring, wet({roughness: .2, clearcoat: .9}), 20, (i, n) =>
+  ({x: along(i, n), h: rr(.4, .5), z: rr(-.3, .3), q: eq(rr(-.3, .3), rr(0, 6.28), rr(-.3, .3))}), ['#8d3168', '#b96a98', '#eeddea']);
+// 4: pickles and tomato
+const rind = wet({color: 0x3f551a, normalMap: T.pickle_n}), face = wet({...skin('pickle'), roughness: .25, clearcoat: .9});
+const disc = new THREE.CylinderGeometry(.18, .18, .055, 48, 1);
+{ const p = disc.attributes.position;           // crinkled edge
+  for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i), k = 1 + .035 * Math.sin(Math.atan2(z, x) * 14); p.setXYZ(i, x * k, p.getY(i) + .012 * x * z * 30, z * k); }
+  disc.computeVertexNormals(); }
+addSet(4, disc, [rind, face, face], 9, (i, n) =>
+  ({x: along(i, n, 1.4), h: rr(.48, .53), z: (i % 2 ? .2 : -.2) + rr(-.07, .07), q: eq(rr(-.3, .3), rr(0, 6.28), rr(-.3, .3))}));
+const half = new THREE.Shape(); half.absarc(0, 0, .21, 0, Math.PI, false); half.closePath();
+const tomGeo = new THREE.ExtrudeGeometry(half, {depth: .05, bevelEnabled: true, bevelSize: .006, bevelThickness: .008, bevelSegments: 2, curveSegments: 24});
+tomGeo.translate(0, -.09, -.025); tomGeo.rotateX(-Math.PI / 2);
+for (const t of [T.tomato_c, T.tomato_n]) { t.repeat.set(2.38, 2.38); t.offset.set(.5, .5); }
+addSet(4, tomGeo, [wet({...skin('tomato'), roughness: .22, clearcoat: 1}), wet({color: 0xb51d0c, roughness: .2, clearcoat: 1})], 9, (i, n) =>
+  ({x: along(i, n, 1.4), h: rr(.49, .55), z: (i % 2 ? -.18 : .18) + rr(-.07, .07), q: eq(rr(-.3, .3), rr(0, 6.28), rr(-.3, .3))}));
+// 5: fries, with soft corners, even texture and browned tips
+const fryGeo = new THREE.BoxGeometry(.5, .094, .094, 20, 5, 5);
+{ const p = fryGeo.attributes.position, t = fryGeo.attributes.uv, col = [], v = new THREE.Vector3(), c = new THREE.Vector3(), r = .026;
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    c.set(Math.max(-.25 + r, Math.min(.25 - r, v.x)), Math.max(-.047 + r, Math.min(.047 - r, v.y)), Math.max(-.047 + r, Math.min(.047 - r, v.z)));
+    v.sub(c).normalize().multiplyScalar(r).add(c);
+    t.setXY(i, (v.x + v.z) * 2.2, (v.y + v.z) * 2.2);
+    const tip = smooth(.15, .25, Math.abs(v.x));
+    col.push(1 - .2 * tip, 1 - .46 * tip, 1 - .7 * tip);
+    p.setXYZ(i, v.x, v.y + .25 * v.x * v.x, v.z);
+  }
+  fryGeo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); fryGeo.computeVertexNormals(); }
+addSet(5, fryGeo, wet({...skin('fry', .9), vertexColors: true, roughness: .5, clearcoat: .25, emissive: 0x3a1c00, emissiveIntensity: .35}), 30, (i, n) =>
+  ({x: along(i, n, 1.3), h: rr(.55, .7), z: rr(-.36, .36), q: eq(rr(-.35, .35), rr(-1.05, 1.05), rr(-.2, .2))}), ['#ffffff', '#ffe9b8', '#f1c67c']);
+for (const set of sets) if (set.step === 5) for (const it of set.items) {
+  it.pq = eq(rr(-.28, .28), rr(-.3, .3), rr(-.28, .28));
+  if (it.x > .25) it.packed.x = rr(1.7, 2.02);
+}
+
+/* soft shade under the filling, so it sits on the bread */
+const shadeCanvas = document.createElement('canvas'); shadeCanvas.width = 256; shadeCanvas.height = 96;
+{ const g = shadeCanvas.getContext('2d'); g.filter = 'blur(12px)'; g.fillStyle = 'rgba(70,30,5,.85)';
+  g.beginPath(); g.roundRect(26, 24, 204, 48, 24); g.fill(); }
+const shade = new THREE.Mesh(new THREE.PlaneGeometry(3.7, 1.35),
+  new THREE.MeshBasicMaterial({map: new THREE.CanvasTexture(shadeCanvas), transparent: true, depthWrite: false}));
+shade.rotation.x = -Math.PI / 2; shade.position.y = .112; food.add(shade);
+
+/* steam */
+const puffCanvas = document.createElement('canvas'); puffCanvas.width = puffCanvas.height = 128;
+{ const g = puffCanvas.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(255,240,220,.9)'); gr.addColorStop(1, 'rgba(255,240,220,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); }
+const puffTex = new THREE.CanvasTexture(puffCanvas);
+const steam = Array.from({length: 16}, (_, i) => {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({map: puffTex, transparent: true, depthWrite: false, opacity: 0}));
+  sp.userData = {x: rr(-1.2, 1.2), z: rr(-.25, .25), t: i / 16}; scene.add(sp); return sp;
+});
+
+/* ---------- paper wrap ---------- */
+const paper = new THREE.Group();
+const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(RHO + .13, RHO + .08, 2.15, 64, 1, true), std({...skin('paper', .45), side: THREE.DoubleSide, roughness: .8}));
+const bottom = new THREE.Mesh(new THREE.CircleGeometry(RHO + .08, 48), std({color: 0xa97c4a, normalMap: T.paper_n, normalScale: new THREE.Vector2(.4, .4), side: THREE.DoubleSide, roughness: .85}));
+bottom.rotation.x = -Math.PI / 2; bottom.position.y = -1.075;
+sleeve.castShadow = true; paper.add(sleeve, bottom); paper.rotation.z = -Math.PI / 2; food.add(paper);
+
+/* ---------- layout ---------- */
+let fit = 1;
+function resize() {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  fit = Math.min(2.3, Math.max(1, 1.08 / camera.aspect));
+  if (w > 760) camera.setViewOffset(w, h, -w * .14, 0, w, h);
+  else camera.setViewOffset(w, h, 0, h * .11, w, h);
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+/* ---------- drag to spin ---------- */
+let spin = -.35, vel = 0, lastX = null;
+addEventListener('pointerdown', e => { if (!e.target.closest('button')) lastX = e.clientX; });
+addEventListener('pointermove', e => { if (lastX === null) return; vel = (e.clientX - lastX) * .008; spin += vel; lastX = e.clientX; });
+for (const n of ['pointerup', 'pointercancel']) addEventListener(n, () => lastX = null);
+
+/* ---------- animation ---------- */
+const target = () => Math.min(6, Math.max(0, scrollY / stepH()));
+let s = target(), prev = performance.now(), lastRoll = -1, intro = reduced ? 1 : 0, current = -1;
+const M = new THREE.Matrix4(), P = new THREE.Vector3(), S = new THREE.Vector3(), V = new THREE.Vector3();
+const qa = Q(), qb = Q(), X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0);
+
+function frame(now) {
+  const dt = Math.min(.05, (now - prev) / 1000); prev = now;
+  s += (target() - s) * (reduced ? 1 : 1 - Math.exp(-dt * 7));
+  intro = Math.min(1, intro + dt * .9);
+  if (lastX === null) { spin += vel; vel *= Math.exp(-dt * 5); if (!reduced) spin += dt * .22; }
+
+  const f = clamp((s - 5.08) / .9);                 // finale progress
+  const roll = smooth(0, .62, f), stand = smooth(.42, .9, f), wrap = smooth(.62, 1, f);
+
+  root.rotation.y = spin + s * .25 * (1 - stand);
+  tilt.rotation.z = stand * (Math.PI / 2 - .2);
+  food.position.y = -RHO * roll + Math.pow(1 - intro, 3) * 2.2;
+  plate.position.y = -.16 - RHO * roll - stand * 4; plate.visible = stand < .98;
+  floor.visible = stand > .3;
+
+  // bread and sauce bend together
+  if (Math.abs(roll - lastRoll) > .0005 || (roll === 0 && lastRoll !== 0) || (roll === 1 && lastRoll !== 1)) {
+    lastRoll = roll;
+    const p = breadGeo.attributes.position, m = smooth(0, .6, roll);
+    for (let i = 0; i < meta.length; i++) {
+      const o = meta[i];
+      bend(lerp(o.x, o.rx, m), o.h, lerp(o.z, o.rz, m), roll, V, .065 * roll * o.v);
+      p.setXYZ(i, V.x, V.y, V.z);
+    }
+    p.needsUpdate = true; breadGeo.computeVertexNormals();
+    const sp = sauceGeo.attributes.position;
+    for (let i = 0; i < sp.count; i++) {
+      bend(sauceBase[i * 3], sauceBase[i * 3 + 1], sauceBase[i * 3 + 2] * lerp(1, .7, roll), roll, V);
+      sp.setXYZ(i, V.x, V.y, V.z);
+    }
+    sp.needsUpdate = true; sauceGeo.computeVertexNormals();
+  }
+
+  // sauce pour
+  const pour = clamp((s - .12) / .75);
+  sauceGeo.setDrawRange(0, Math.floor(pour * 280) * 60);
+  sauce.visible = pour > 0;
+  const tip = sauceCurve.getPointAt(Math.min(.999, pour));
+  drop.visible = pour > 0 && roll < .05;
+  drop.position.set(tip.x, .13, tip.z); drop.scale.set(1, .6, 1);
+  stream.visible = pour > .001 && pour < .995;
+  stream.position.set(tip.x, 1.75, tip.z); stream.scale.y = 3.2;
+
+  // ingredients fall in
+  const packed = smooth(.3, .95, roll);
+  for (const set of sets) {
+    const g = clamp((s - (set.step - 1) - .1) / .8);
+    set.mesh.visible = g > 0;
+    if (!set.mesh.visible) continue;
+    set.items.forEach((it, i) => {
+      const t = clamp((g - it.delay * .55) / .45);
+      const fall = t < .74 ? 1 - (t / .74) ** 2 : .045 * Math.sin((t - .74) / .26 * Math.PI);
+      bend(it.x, it.h * lerp(1, .6, roll), it.z * lerp(1, .7, roll), roll, P);
+      P.lerp(it.packed, packed);
+      P.y += fall * 3.4;
+      qa.setFromAxisAngle(X, -it.z / RHO * roll);
+      qb.setFromAxisAngle(Y, fall * 2.4);
+      qa.multiply(qb).multiply(it.q).slerp(it.pq, packed);
+      S.setScalar(it.s * Math.min(1, t * 5));
+      set.mesh.setMatrixAt(i, M.compose(P, qa, S));
+    });
+    set.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  shade.material.opacity = .75 * clamp((s - 1.1) / .7) * clamp(1 - roll * 5);
+  shade.visible = shade.material.opacity > .01;
+
+  const hot = reduced ? 0 : clamp((s - 1.6) / .5);
+  for (const sp of steam) {
+    const u = sp.userData, t = (u.t + now / 5200) % 1;
+    sp.position.set(u.x * (1 - stand) + Math.sin(t * 5 + u.x * 4) * .12, lerp(.45, 1.95, stand) + t * 1.5, u.z * (1 - stand));
+    if (stand > .5) sp.position.x += u.x * .2 + .35;
+    sp.scale.setScalar(.25 + t * .75);
+    sp.material.opacity = hot * Math.sin(Math.PI * t) * .085;
+  }
+
+  paper.visible = wrap > .001;
+  paper.position.set(lerp(-5.5, -.92, wrap), RHO, 0);
+
+  // camera: look down while building, level out for the finished roll
+  camera.position.set(0, lerp(6.05, 4.1, stand), lerp(5.2, 8.1, stand)).multiplyScalar(fit);
+  camera.lookAt(0, lerp(.05, -.05, stand), 0);
+
+  cards.forEach((c, i) => { const o = clamp(1.6 - Math.abs(target() - i) * (innerWidth > 760 ? 2.2 : 3.6)); c.style.opacity = o; c.style.visibility = o ? '' : 'hidden'; });
+  const k = Math.round(target());
+  if (k !== current) { current = k; dots.forEach((d, i) => d.setAttribute('aria-current', i === k)); }
+
+  renderer.render(scene, camera);
+}
+renderer.setAnimationLoop(frame);
+msg.remove();
+</script>
+</body>
+</html>
